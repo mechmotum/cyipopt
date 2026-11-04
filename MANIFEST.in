@@ -3,10 +3,10 @@ include AUTHORS
 include LICENSE
 include CHANGELOG.rst
 include README.rst
+include ipopt_wrapper.py
 recursive-include cyipopt *.py *.pyx *.pxd
-recursive-include ipopt *.py
 recursive-include tests *.py
-recursive-include docs Makefile *.bat *.rst *.py requirements.txt
+recursive-include docs Makefile *.bat *.rst *.py
 recursive-include examples *.py
 exclude cyipopt/tests/unit/test_scipy_ipopt_from_scipy.py
 prune include*

@@ -4,7 +4,7 @@ cyipopt: Python wrapper for the Ipopt optimization package, written in Cython.
 
 Copyright (C) 2012-2015 Amit Aides
 Copyright (C) 2015-2017 Matthias Kümmerer
-Copyright (C) 2017-2024 cyipopt developers
+Copyright (C) 2017-2026 cyipopt developers
 
 License: EPL 2.0
 """
@@ -12,7 +12,6 @@ License: EPL 2.0
 import sys
 
 import numpy as np
-
 try:
     import scipy
 except ImportError:  # scipy is not installed
@@ -20,8 +19,8 @@ except ImportError:  # scipy is not installed
 else:
     SCIPY_INSTALLED = True
     del scipy
-    import scipy.sparse
     from scipy import optimize
+    import scipy.sparse
     try:
         from scipy.optimize import OptimizeResult
     except ImportError:
@@ -40,11 +39,11 @@ else:
         # coo_array was introduced with scipy 1.8
         from scipy.sparse import coo_matrix as coo_array
 
-from cyipopt import Problem
+import cyipopt
 
 
-class IpoptProblemWrapper(object):
-    """Class used to map a scipy minimize definition to a cyipopt problem.
+class IpoptProblemWrapper():
+    """Class used to map a SciPy minimize definition to a cyipopt problem.
 
     Parameters
     ==========
@@ -62,14 +61,14 @@ class IpoptProblemWrapper(object):
         ``jac(x, *args, **kwargs) -> ndarray, shape(n, )``.
         If ``None``, SciPy's ``approx_fprime`` is used.
     hess : callable, optional
-        If ``None``, the Hessian is computed using IPOPT's numerical methods.
-        Explicitly defined Hessians are not yet supported for this class.
+        If ``None``, the Hessian is computed using Ipopt's numerical methods.
     hessp : callable, optional
-        If ``None``, the Hessian is computed using IPOPT's numerical methods.
-        Explicitly defined Hessians are not yet supported for this class.
+        If ``None``, the Hessian is computed using Ipopt's numerical methods.
+        Explicitly defined Hessians times a vector are not yet supported for
+        this class.
     constraints : {Constraint, :py:class:`dict`} or List of {Constraint, :py:class:`dict`}, optional
         See :py:func:`scipy.optimize.minimize` for more information. Note that
-        the jacobian of each constraint corresponds to the `'jac'` key and must
+        the Jacobian of each constraint corresponds to the `'jac'` key and must
         be a callable function with signature ``jac(x) -> {ndarray,
         coo_array}``. If the constraint's value of `'jac'` is a boolean and
         True, the constraint function `fun` is expected to return a tuple
@@ -90,8 +89,16 @@ class IpoptProblemWrapper(object):
     jac_nnz_col: array_like, optional
         The column indices of the nonzero elements in the stacked
         constraint jacobian matrix
-    """
+    hess_tril: array_like, optional
+        An array of booleans that determines which data entries of the sparse
+        hessian matrices are at or below the main diagonal. Required when
+        `hess_nnz_row` and `hess_nnz_row` are both not None.
+    hess_nnz_row: array_like, optional
+        The row indices of the nonzero elements of the hessian matrix.
+    hess_nnz_col: array_like, optional
+        The column indices of the nonzero elements of the hessian matrix.
 
+    """
     def __init__(self,
                  fun,
                  args=(),
@@ -104,7 +111,10 @@ class IpoptProblemWrapper(object):
                  con_dims=(),
                  sparse_jacs=(),
                  jac_nnz_row=(),
-                 jac_nnz_col=()):
+                 jac_nnz_col=(),
+                 hess_tril=None,
+                 hess_nnz_row=None,
+                 hess_nnz_col=None):
         if not SCIPY_INSTALLED:
             msg = 'Install SciPy to use the `IpoptProblemWrapper` class.'
             raise ImportError(msg)
@@ -132,6 +142,9 @@ class IpoptProblemWrapper(object):
 
         if hess is not None:
             self.obj_hess = hess
+            # NOTE : Only make hessian a method on the IpoptProblem if a
+            # callable is provided.
+            setattr(self, 'hessian', self._hessian)
         if not jac:
             def jac(x, *args, **kwargs):
                 def wrapped_fun(x):
@@ -182,6 +195,14 @@ class IpoptProblemWrapper(object):
             self._constraint_hessians.append(con_hessian)
             self._constraint_args.append(con_args)
             self._constraint_kwargs.append(con_kwargs)
+        self._hessian_is_sparse = (hess_nnz_row is not None
+                                   and hess_nnz_col is not None)
+        self._hessian_tril = hess_tril
+        if self._hessian_is_sparse:
+            self.hessianstructure = lambda: (hess_nnz_row, hess_nnz_col)
+        if self._hessian_is_sparse and self._hessian_tril is None:
+            raise TypeError("`hess_tril` is required for sparse hessians")
+
         # Set up evaluation counts
         self.nfev = 0
         self.njev = 0
@@ -227,7 +248,8 @@ class IpoptProblemWrapper(object):
                 jac_values.append(dense_jac_val.ravel())
         return np.hstack(jac_values)
 
-    def hessian(self, x, lagrange, obj_factor):
+    def hessian_dense(self, x, lagrange, obj_factor):
+        """Compute dense hessian and return entries of its lower triangle."""
         H = obj_factor * self.obj_hess(x, *self.args, **self.kwargs)  # type: ignore
         # split the lagrangian multipliers for each constraint hessian
         lagrs = np.split(lagrange, np.cumsum(self._constraint_dims[:-1]))
@@ -237,124 +259,100 @@ class IpoptProblemWrapper(object):
             H += hessian(x, lagr, *args, **kwargs)
         return H[np.tril_indices(x.size)]
 
+    def hessian_sparse(self, x, lagrange, obj_factor):
+        """Compute nonzero entries of the Hessian's lower triangle."""
+        data = [self.obj_hess(x, *self.args, **self.kwargs).data * obj_factor]
+        # split the lagrangian multipliers for each constraint hessian
+        lagrs = np.split(lagrange, np.cumsum(self._constraint_dims[:-1]))
+        for hessian, args, kwargs, lagr in zip(self._constraint_hessians,
+                                               self._constraint_args,
+                                               self._constraint_kwargs, lagrs):
+            data.append(hessian(x, lagr, *args, **kwargs).data)
+        return np.concatenate(data)[self._hessian_tril]
+
+    def _hessian(self, x, lagrange, obj_factor):
+        """Compute values of the Hessian matrix."""
+        if self._hessian_is_sparse:
+            return self.hessian_sparse(x, lagrange, obj_factor)
+        else:
+            return self.hessian_dense(x, lagrange, obj_factor)
+
     def intermediate(self, alg_mod, iter_count, obj_value, inf_pr, inf_du, mu,
                      d_norm, regularization_size, alpha_du, alpha_pr,
                      ls_trials):
         self.nit = iter_count
 
 
-class IpoptProblem(Problem):
-    """Class inheriting from IpoptProblemWrapper and cyipopt Problem.
-    Used to map a scipy minimize definition to a cyipopt problem and support callbacks.
+class IpoptProblem(cyipopt.Problem):
+    """Class mapping a SciPy minimize definition to a cyipopt problem, with
+    support for a per-iteration ``callback``.
+
+    This is a :py:class:`cyipopt.Problem` that owns an
+    :py:class:`IpoptProblemWrapper` as its ``problem_obj``. The wrapper is left
+    unchanged to keep backwards compatibility, while this class overrides the
+    ``intermediate`` callback to call the user's ``callback(xk)``.
 
     Parameters
     ==========
     fun : callable
         The objective function to be minimized: ``fun(x, *args, **kwargs) ->
         float``.
-    args : tuple, optional
-        Extra arguments passed to the objective function and its derivatives
-        (``fun``, ``jac``, ``hess``).
-    kwargs : :py:class:`dict`, optional
-        Extra keyword arguments passed to the objective function and its
-        derivatives (``fun``, ``jac``, ``hess``).
-    jac : callable, optional
-        The Jacobian (gradient) of the objective function:
-        ``jac(x, *args, **kwargs) -> ndarray, shape(n, )``.
-        If ``None``, SciPy's ``approx_fprime`` is used.
-    hess : callable, optional
-        If ``None``, the Hessian is computed using IPOPT's numerical methods.
-        Explicitly defined Hessians are not yet supported for this class.
-    hessp : callable, optional
-        If ``None``, the Hessian is computed using IPOPT's numerical methods.
-        Explicitly defined Hessians are not yet supported for this class.
-    constraints : {Constraint, :py:class:`dict`} or List of {Constraint, :py:class:`dict`}, optional
-        See :py:func:`scipy.optimize.minimize` for more information. Note that
-        the jacobian of each constraint corresponds to the `'jac'` key and must
-        be a callable function with signature ``jac(x) -> {ndarray,
-        coo_array}``. If the constraint's value of `'jac'` is a boolean and
-        True, the constraint function `fun` is expected to return a tuple
-        `(con_val, con_jac)` consisting of the evaluated constraint `con_val`
-        and the evaluated jacobian `con_jac`.
+    n : int
+        Number of primal variables.
+    m : int
+        Number of constraints.
+    lb, ub : array_like
+        Lower and upper bounds on the variables.
+    cl, cu : array_like
+        Lower and upper bounds on the constraints.
     callback : callable, optional
         Called after each iteration, as ``callback(xk)``, where ``xk`` is the
-        current parameter vector.
-    eps : float, optional
-        Step size used in finite difference approximations of the objective
-        function gradient and constraint Jacobian.
-    con_dims : array_like, optional
-        Dimensions p_1, ..., p_m of the m constraint functions
-        g_1, ..., g_m : R^n -> R^(p_i).
-    sparse_jacs: array_like, optional
-        If sparse_jacs[i] = True, the i-th constraint's jacobian is sparse.
-        Otherwise, the i-th constraint jacobian is assumed to be dense.
-    jac_nnz_row: array_like, optional
-        The row indices of the nonzero elements in the stacked
-        constraint jacobian matrix
-    jac_nnz_col: array_like, optional
-        The column indices of the nonzero elements in the stacked
-        constraint jacobian matrix
+        current parameter vector. Requires Ipopt >= 3.14.
+    **kwargs
+        All other arguments (``args``, ``kwargs``, ``jac``, ``hess``,
+        ``hessp``, ``constraints``, ``eps``, ``con_dims``, ``sparse_jacs``,
+        ``jac_nnz_row``, ``jac_nnz_col``, ``hess_tril``, ``hess_nnz_row``,
+        ``hess_nnz_col``) are passed to :py:class:`IpoptProblemWrapper`; see
+        its documentation.
     """
-    
-    def __init__(self,
-                 fun,
-                 n,
-                 m,
-                 lb,
-                 ub,
-                 cl,
-                 cu,
-                 args=(),
-                 kwargs=None,
-                 jac=None,
-                 hess=None,
-                 hessp=None,
-                 constraints=(),
-                 callback=(),
-                 eps=1e-8,
-                 con_dims=(),
-                 sparse_jacs=(),
-                 jac_nnz_row=(),
-                 jac_nnz_col=()):
-        # Instatiate the IpoptProblemWrapper
-        problem_wrapper = IpoptProblemWrapper(
-                                     fun=fun,
-                                     args=args,
-                                     kwargs=kwargs,
-                                     jac=jac,
-                                     hess=hess,
-                                     hessp=hessp,
-                                     constraints=constraints,
-                                     eps=eps,
-                                     con_dims=con_dims,
-                                     sparse_jacs=sparse_jacs,
-                                     jac_nnz_row=jac_nnz_row,
-                                     jac_nnz_col=jac_nnz_col)
-        # Manually override the default intermediate method
-        problem_wrapper.intermediate = self.intermediate
 
-        super().__init__(n=n,
-                         m=m,
-                         problem_obj=problem_wrapper,
-                         lb=lb,
-                         ub=ub,
-                         cl=cl,
-                         cu=cu)
-
-        if callback is not None and not callable(callback):
-            raise ValueError('`callback` must be callable.')
+    def __init__(self, fun, n, m, lb, ub, cl, cu, callback=None, **kwargs):
+        if callback is not None:
+            if not callable(callback):
+                raise ValueError('`callback` must be callable.')
+            if cyipopt.IPOPT_VERSION < (3, 14, 0):
+                raise NotImplementedError(
+                    '`callback` requires Ipopt >= 3.14.0; CyIpopt is compiled '
+                    'with Ipopt %d.%d.%d.' % cyipopt.IPOPT_VERSION)
         self.callback = callback
-        
+
+        problem_wrapper = IpoptProblemWrapper(fun, **kwargs)
+        # Route Ipopt's intermediate callback through this object. This must
+        # happen before Problem.__init__, which looks up ``intermediate``.
+        problem_wrapper.intermediate = self.intermediate
+        self.problem_wrapper = problem_wrapper
+
+        super().__init__(n=n, m=m, problem_obj=problem_wrapper,
+                         lb=lb, ub=ub, cl=cl, cu=cu)
+
+    @property
+    def nfev(self):
+        return self.problem_wrapper.nfev
+
+    @property
+    def njev(self):
+        return self.problem_wrapper.njev
+
+    @property
+    def nit(self):
+        return self.problem_wrapper.nit
 
     def intermediate(self, alg_mod, iter_count, obj_value, inf_pr, inf_du, mu,
-                    d_norm, regularization_size, alpha_du, alpha_pr,
-                    ls_trials):
-        self.nit = iter_count
-
+                     d_norm, regularization_size, alpha_du, alpha_pr,
+                     ls_trials):
+        self.problem_wrapper.nit = iter_count
         if self.callback is not None:
-            iterate = self.get_current_iterate()
-            self.callback(iterate["x"]) 
-        
+            self.callback(self.get_current_iterate()["x"])
 
 
 def get_bounds(bounds):
@@ -365,6 +363,37 @@ def get_bounds(bounds):
         ub = [b[1] for b in bounds]
         return lb, ub
 
+def _get_sparse_hessian_structure(x0, args, kwargs, hess, constraints,
+                                  con_dims):
+    """Return nonzero elements of Lagrangian Hessian, when it is sparse."""
+    sparse_hess = False
+    if callable(hess):
+        hess0 = hess(x0, *args, **kwargs)
+        sparse_hess = isinstance(hess0, coo_array)
+    if not sparse_hess:
+        return None, None, None
+    else:
+        coords = [hess0.coords]
+        if isinstance(constraints, dict):
+            constraints = (constraints, )
+        for con, m in zip(constraints, con_dims):
+            con_hess = con.get('hess', None)
+            if con_hess is None:
+                continue # An exception will be raised in the Wrapper
+            con_args = con.get('args', [])
+            con_kwargs = con.get('kwargs', {})
+            lagrange = np.ones(m)
+            con_hess0 = con_hess(x0, lagrange, *con_args, **con_kwargs)
+            if not isinstance(con_hess0, coo_array):
+                raise TypeError("The constraint hessians must be sparse if the "
+                                "objective function hessian is sparse.")
+
+            coords.append(con_hess0.coords)
+        row, col = [np.concatenate(c) for c in zip(*coords)]
+        hess_tril = row >= col
+        hess_nnz_row = row[hess_tril]
+        hess_nnz_col = col[hess_tril]
+    return hess_tril, hess_nnz_row, hess_nnz_col
 
 def _get_sparse_jacobian_structure(constraints, x0):
     con_jac_is_sparse = []
@@ -616,7 +645,7 @@ def minimize_ipopt(fun,
     :py:func:`scipy.optimize.rosen_hess`.
 
     >>> from cyipopt import minimize_ipopt
-    >>> from scipy.optimize import rosen, rosen_der
+    >>> from scipy.optimize import rosen, rosen_der, rosen_hess
     >>> x0 = [1.3, 0.7, 0.8, 1.9, 1.2]  # initial guess
 
     If we provide the objective function but no derivatives, Ipopt finds the
@@ -627,7 +656,7 @@ def minimize_ipopt(fun,
     approximate the gradient, and still the approximation is not very accurate,
     delaying convergence.
 
-    >>> res = minimize_ipopt(rosen, x0, jac=rosen_der)
+    >>> res = minimize_ipopt(rosen, x0)
     >>> res.success
     False
     >>> res.x
@@ -678,29 +707,35 @@ def minimize_ipopt(fun,
     sparse_jacs, jac_nnz_row, jac_nnz_col = _get_sparse_jacobian_structure(
         constraints, x0)
 
+    res = _get_sparse_hessian_structure(x0, args, kwargs, hess, constraints,
+                                        con_dims)
+    hess_tril, hess_nnz_row, hess_nnz_col = res
+
     if options is None:
         options = {}
     eps = options.pop('eps', 1e-8)
-    
-    nlp = IpoptProblem(fun=fun,
+    nlp = IpoptProblem(fun,
                        n=len(x0),
                        m=len(cl),
                        lb=lb,
                        ub=ub,
                        cl=cl,
-                       cu=cu,       
+                       cu=cu,
+                       callback=callback,
                        args=args,
                        kwargs=kwargs,
                        jac=jac,
                        hess=hess,
                        hessp=hessp,
                        constraints=constraints,
-                       callback=callback,
                        eps=eps,
                        con_dims=con_dims,
                        sparse_jacs=sparse_jacs,
                        jac_nnz_row=jac_nnz_row,
-                       jac_nnz_col=jac_nnz_col)
+                       jac_nnz_col=jac_nnz_col,
+                       hess_tril=hess_tril,
+                       hess_nnz_row=hess_nnz_row,
+                       hess_nnz_col=hess_nnz_col)
 
     # python3 compatibility
     convert_to_bytes(options)
@@ -793,6 +828,7 @@ def _minimize_ipopt_iv(fun, x0, args, kwargs, method, jac, hess, hessp,
             tol = float(tol)
 
     options = dict() if options is None else options
+    kwargs = dict() if kwargs is None else kwargs
     if not isinstance(options, dict):
         raise ValueError('`options` must be a dictionary.')
 

@@ -4,18 +4,20 @@ cyipopt: Python wrapper for the Ipopt optimization package, written in Cython.
 
 Copyright (C) 2012-2015 Amit Aides
 Copyright (C) 2015-2017 Matthias Kümmerer
-Copyright (C) 2017-2025 cyipopt developers
+Copyright (C) 2017-2026 cyipopt developers
 
 License: EPL 2.0
 """
 
 import sys
 import os.path
-from distutils.sysconfig import get_python_lib
+import sysconfig
 import subprocess as sp
 
 from setuptools import setup
 from setuptools.extension import Extension
+from Cython.Distutils import build_ext
+import numpy as np
 
 # install requirements before import
 # NOTE : NumPy 1.25 is the first release of NumPy that you can link to the
@@ -23,21 +25,14 @@ from setuptools.extension import Extension
 # 1.19, thus we set the minimum NumPy build version to 1.25. See:
 # https://numpy.org/doc/stable/dev/depending_on_numpy.html#adding-a-dependency-on-numpy
 # for more information.
-from setuptools import dist
 SETUP_REQUIRES = [
-    "cython>=0.29.28",
+    "cython>=0.29.37",
     "numpy>=1.25",
-    "setuptools>=44.1.1",
+    "setuptools>=68.1.2",
 ]
-dist.Distribution().fetch_build_eggs(SETUP_REQUIRES)
-
-from Cython.Distutils import build_ext
-import numpy as np
-
 
 exec(open("cyipopt/version.py", encoding="utf-8").read())
 PACKAGE_NAME = "cyipopt"
-DEPRECATED_PACKAGE_NAME = "ipopt"
 VERSION = __version__
 DESCRIPTION = "A Cython wrapper to the IPOPT optimization package"
 with open("README.rst", encoding="utf-8") as f:
@@ -54,12 +49,25 @@ AUTHOR = "Jason K. Moore"
 EMAIL = "moorepants@gmail.com"
 URL = "https://github.com/mechmotum/cyipopt"
 INSTALL_REQUIRES = [
-    "numpy>=1.21.5",
+    "numpy>=1.26.4",
 ]
+EXTRAS_REQUIRES = {
+    'docs': [
+        'numpydoc>=1.6.0',
+        'sphinx>=7.2.6',
+    ],
+    'examples': [
+        'jax>=0.4.26',
+        'matplotlib>=3.6.3',
+        'scipy>=1.11.4',
+    ],
+    'tests': [
+        'pytest>=7.4.4',
+    ],
+}
 LICENSE = "EPL-2.0"
 CLASSIFIERS = [
     "Development Status :: 5 - Production/Stable",
-    "License :: OSI Approved :: Eclipse Public License 2.0 (EPL-2.0)",
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3.9",
@@ -67,6 +75,7 @@ CLASSIFIERS = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
 
 
@@ -134,12 +143,12 @@ def handle_ext_modules_win_32_other_ipopt():
     IPOPT_DLL = [file for file in os.listdir(bin_folder) if file.endswith(".dll")]
     print("Found ipopt binaries {}".format(IPOPT_DLL))
     IPOPT_DLL_DIRS = [bin_folder]
-    EXT_MODULES = [Extension("ipopt_wrapper",
+    EXT_MODULES = [Extension("cyipopt.ipopt_wrapper",
                              ["cyipopt/cython/ipopt_wrapper.pyx"],
                              include_dirs=IPOPT_INCLUDE_DIRS,
                              libraries=IPOPT_LIBS,
                              library_dirs=IPOPT_LIB_DIRS)]
-    DATA_FILES = [(get_python_lib(),
+    DATA_FILES = [(os.path.join(sysconfig.get_path('purelib'), 'cyipopt'),
                   [os.path.join(IPOPT_DLL_DIRS[0], dll)
                    for dll in IPOPT_DLL])] if IPOPT_DLL else None
     include_package_data = False
@@ -147,7 +156,7 @@ def handle_ext_modules_win_32_other_ipopt():
 
 
 def handle_ext_modules_general_os():
-    ipopt_wrapper_ext = Extension("ipopt_wrapper",
+    ipopt_wrapper_ext = Extension("cyipopt.ipopt_wrapper",
                                   ["cyipopt/cython/ipopt_wrapper.pyx"],
                                   **pkgconfig("ipopt"))
     EXT_MODULES = [ipopt_wrapper_ext]
@@ -176,12 +185,6 @@ if __name__ == "__main__":
         print('Using Ipopt found with pkg-config.')
         ext_module_data = handle_ext_modules_general_os()
     EXT_MODULES, DATA_FILES, include_package_data = ext_module_data
-    # NOTE : The `name` kwarg here is the distribution name, i.e. the name that
-    # PyPi uses for a collection of packages. Historically this has been
-    # `ipopt`, but as of 1.1.0 is `cyipopt`. `pip install cyipopt` will install
-    # the `cyipopt` and `ipopt` packages into the `site-packages` directory.
-    # Both `import cyipopt` and `import ipopt` will work, with the later giving
-    # a deprecation warning.
     setup(name=PACKAGE_NAME,
           version=VERSION,
           author=AUTHOR,
@@ -192,12 +195,19 @@ if __name__ == "__main__":
           keywords=KEYWORDS,
           license=LICENSE,
           classifiers=CLASSIFIERS,
-          packages=[PACKAGE_NAME, DEPRECATED_PACKAGE_NAME],
+          packages=[
+              'cyipopt',
+              'cyipopt.tests',
+              'cyipopt.tests.integration',
+              'cyipopt.tests.unit',
+          ],
           setup_requires=SETUP_REQUIRES,
           install_requires=INSTALL_REQUIRES,
+          extras_require=EXTRAS_REQUIRES,
           include_package_data=include_package_data,
           data_files=DATA_FILES,
           zip_safe=False,  # required for Py27 on Windows to work
           cmdclass={"build_ext": build_ext},
           ext_modules=EXT_MODULES,
+          py_modules=['ipopt_wrapper'],
           )

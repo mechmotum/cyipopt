@@ -4,7 +4,7 @@ CyIpopt Changelog
 
 :Info: Change log for CyIpopt releases.
 :Date: XXXX-XX-XX
-:Version: 1.6.0.dev0
+:Version: 1.8.0.dev0
 
 GitHub holds releases, too
 --------------------------
@@ -16,9 +16,23 @@ About this Changelog
 --------------------
 
 All notable changes to this project will be documented in this file. The format
-is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Dates
-should be (year-month-day) to conform with [ISO
-8601](https://www.iso.org/iso-8601-date-and-time-format.html).
+is based on `Keep a Changelog <https://keepachangelog.com/en/1.0.0/>`_. Dates
+should be (year-month-day) to conform with `ISO 8601
+<https://www.iso.org/iso-8601-date-and-time-format.html>`_.
+
+Version Numbering
+-----------------
+
+Version numbers are incremented sequentially and stored as MAJOR.MINOR.BUGPRE.
+MAJOR may be incremented if the library incurs significant changes but there is
+little difference is between MAJOR and MINOR. MINOR is generally all that is
+incremented each release. BUG will be incremented to apply bug fixes only and
+only if they are fixed before an update to MAJOR or MINOR. We deprecate all
+features that may be used by end users for at least one MINOR increment.
+Modules, attributes, and methods that start with an underscore, e.g. ``_attr``,
+are not considered public and not deprecated. During development between
+versions PRE is set to ``.dev0``. We may make a release candidate with PRE set
+to ``rc1``, for example. Version numbers fit the PEP 440 schema.
 
 Formatting a New Version
 ------------------------
@@ -35,15 +49,103 @@ Include sections:
 Version History
 ---------------
 
-[1.6.0.dev0] - XXXX-XX-XX
+[1.8.0.dev0] - XXXX-XX-XX
 ~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Added
++++++
+
+- Added support for the ``callback`` argument of ``minimize_ipopt`` with the
+  default Ipopt method (requires Ipopt >= 3.14). The scipy interface now uses a
+  new ``IpoptProblem`` class that wraps ``IpoptProblemWrapper``.
+
+[1.7.0] - 2026-04-20
+~~~~~~~~~~~~~~~~~~~~
+
+Added
++++++
+
+- Support for sparse Hessians in the SciPy interface. `#301`_
+- Support for Python 3.14. `#306`_
+- Installation supports pip extras: ``pip install
+  cyipopt[docs,examples,tests]``.
 
 Changed
 +++++++
 
+- ``ipopt_wrapper`` C extension module is now installed into the
+  ``site-packages/cyipopt/`` directory instead of the top level
+  ``site-packages/``.  Importing directly from ``ipopt_wrapper`` with ``import
+  ipopt_wrapper`` or ``from ipopt_wrapper import Problem`` is deprecated. Use
+  ``import cyipopt.ipopt_wrapper``. This replaces the prior deprecated
+  ``cyipopt/ipopt_wrapper.py`` functionality, see below. `#317`_
+- Ipopt DLLs are installed into ``site-packages/cyipopt`` instead of
+  ``site-packages/`` when using ``setup.py`` adjacent Ipopt binaries. No
+  deprecation for accessing these DLLs from ``site-packages/``. `#317`_
+
+Removed
++++++++
+
+- Removed the ``docs/requirements.txt`` file in favor of ``docs/rtd-env.yml``
+  and ``pip install cyipopt[docs]``.
+- Removed deprecated ``cyipopt/ipopt_wrapper.py``, use ``scipy_interface.py``
+  instead.  ``cyipopt/ipopt_wrapper.py`` was legacy code from when the package
+  name was ipopt and long been deprecated. Note that this has been replaced by
+  the C extension module named ``ipopt_wrapper``, see above. `#309`_
+
+Fixed
++++++
+
+- If no hessian function is provided to ``minimize_ipopt`` then the Ipopt
+  limited memory hessian should be used. A bug was fixed that prevented this
+  due the hessian method always being present on ``IpoptProblemWrapper``. If
+  there is a hessian attribute, then ``Problem`` would assume there is a dense
+  hessian when it should have been triggered to use the limited memory hessian
+  option. The hessian attribute is no longer present on ``IpoptProblemWrapper``
+  when a hessian function is not provided. This is backwards incompatible, but
+  was broken and did not function in the current state, so no deprecation is
+  made. `#323`_
+
+.. _#301: https://github.com/mechmotum/cyipopt/issues/301
+.. _#306: https://github.com/mechmotum/cyipopt/issues/306
+.. _#309: https://github.com/mechmotum/cyipopt/issues/309
+.. _#317: https://github.com/mechmotum/cyipopt/issues/317
+.. _#323: https://github.com/mechmotum/cyipopt/issues/323
+
+[1.6.1] - 2025-08-14
+~~~~~~~~~~~~~~~~~~~~
+
+Removed
++++++++
+
+- Removed unit test for ipopt package import.
+
+[1.6.0] - 2025-08-14
+~~~~~~~~~~~~~~~~~~~~
+
+Changed
++++++++
+
+- Bumped minimal dependency versions to match versions in Ubuntu 24.04 LTS.
+  #294
 - Installing and linking to the Conda Forge Ipopt binary on Windows now
   requires pkg-config (same as Linux and Mac). It is no longer required to set
-  ``IPOPTWINDIR=USECONDAFORGEIPOPT``.
+  ``IPOPTWINDIR=USECONDAFORGEIPOPT``; the flag is ignored. #293
+- When linking to Ipopt from a user specified directory on Windows, all dlls
+  are collected instead of those with specific names making the installation
+  robust to dll name changes in Ipopt versions. #288
+
+Removed
++++++++
+
+- All cyipopt 1.1.0 deprecated features are now removed, including the ipopt
+  package. #275
+
+Fixed
++++++
+
+- Bugs in warm start input checking fixed and documentation added. #271
+- Documentation on callbacks improved. #274
 
 [1.5.0] - 2024-09-08
 ~~~~~~~~~~~~~~~~~~~~

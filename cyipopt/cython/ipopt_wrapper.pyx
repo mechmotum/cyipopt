@@ -4,7 +4,7 @@ cyipopt: Python wrapper for the Ipopt optimization package, written in Cython.
 
 Copyright (C) 2012-2015 Amit Aides
 Copyright (C) 2015-2017 Matthias Kümmerer
-Copyright (C) 2017-2023 cyipopt developers
+Copyright (C) 2017-2026 cyipopt developers
 
 License: EPL 2.0
 """
@@ -21,7 +21,7 @@ from cyipopt.exceptions import CyIpoptEvaluationError
 from ipopt cimport *
 
 __all__ = [
-    "set_logging_level", "Problem", "IPOPT_VERSION"
+    "set_logging_level", "Problem", "IPOPT_VERSION", "STATUS_MESSAGES", "INF",
 ]
 
 IPOPT_VERSION = (IPOPT_VERSION_MAJOR, IPOPT_VERSION_MINOR, IPOPT_VERSION_RELEASE)
@@ -449,16 +449,21 @@ cdef class Problem:
             ret_val = self.__jacobianstructure()
             nele_jac = len(ret_val[0])
 
-        if self.__hessianstructure:
+        if self.__hessianstructure:  # sparse Hessian function provided
             ret_val = self.__hessianstructure()
             nele_hess = len(ret_val[0])
         else:
-            if self.__hessian is None:
+            if self.__hessian is None:  # no Hessian function provided
                 msg = b"Hessian callback not given, setting nele_hess to 0"
                 log(msg, logging.INFO)
                 nele_hess = 0
-            elif self.__n > 2**16:
-                msg = ("Number of varialbes is too large for using dense "
+            elif self.__n > 2**16:  # dense Hessian function is provided
+                # NOTE : the number of elements in the dense Hessian can be
+                # extremely large, n*(n+1)/2. This check is likely supposed to
+                # set the limit based on the expected size of C int (Ipopt's
+                # Index), making nele_hess's max size to be 2**32=4,294,967,296
+                # here which is the expected size of a C long int.
+                msg = ("Number of variables is too large for using dense "
                        "Hessian")
                 raise ValueError(msg)
 

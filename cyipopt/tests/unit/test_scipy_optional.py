@@ -6,6 +6,7 @@ which requires SciPy.
 
 """
 
+import functools
 import re
 import sys
 
@@ -19,6 +20,41 @@ try:
     from scipy.optimize._minimize import MINIMIZE_METHODS
 except ImportError:
     MINIMIZE_METHODS = []
+
+
+@pytest.mark.skipif("scipy" not in sys.modules,
+                    reason="Test only valid if Scipy available.")
+def test_no_hessian():
+    """If no hessian function is provided, then the generated problem to be
+    passed to Problem(problem_obj=) should not have a hessian method defined.
+    If a hessian function is defined (without any sparsity kwargs) then the
+    dense Hessian function should be applied."""
+
+    def objective(x):
+        return np.sum(x**2)
+
+    def gradient(x):
+        return 2.0*x
+
+    prob = cyipopt.IpoptProblemWrapper(objective, jac=gradient, hess=None)
+
+    with pytest.raises(AttributeError):
+        prob.hessian
+
+    def hessian(x):
+        return np.vstack((x, x))
+
+    prob = cyipopt.IpoptProblemWrapper(objective, jac=gradient, hess=hessian)
+    np.testing.assert_allclose(prob.hessian(np.array([1.0, 2.0]), [1.0], 1.0),
+                               np.array([1.0, 1.0, 2.0]))
+    assert not prob._hessian_is_sparse
+
+
+@pytest.fixture(params=[True, False])
+def sparse_hess(request):
+    """Whether the hessian should be sparse or dense."""
+    return request.param
+
 
 @pytest.mark.skipif("scipy" in sys.modules,
                     reason="Test only valid if no Scipy available.")
@@ -95,8 +131,8 @@ def test_minimize_ipopt_input_validation():
     with pytest.raises(ValueError, match=message):
         cyipopt.minimize_ipopt(f, x0, bounds=[['low', 'high']])
 
-    message = "`callback` is not yet supported by Ipopt."
-    with pytest.raises(NotImplementedError, match=message):
+    message = "`callback` must be callable."
+    with pytest.raises(ValueError, match=message):
         cyipopt.minimize_ipopt(f, x0, callback='a duck')
 
     message = "`tol` must be a positive scalar."
@@ -161,8 +197,7 @@ def test_minimize_ipopt_nojac_constraints_if_scipy():
 
 @pytest.mark.skipif("scipy" not in sys.modules,
                     reason="Test only valid if Scipy available.")
-def test_minimize_ipopt_jac_and_hessians_constraints_if_scipy(
-):
+def test_minimize_ipopt_jac_and_hessians_constraints_if_scipy(sparse_hess):
     """`minimize_ipopt` works with objective gradient and Hessian
        and constraint jacobians and Hessians."""
     from scipy.optimize import rosen, rosen_der, rosen_hess
@@ -171,10 +206,11 @@ def test_minimize_ipopt_jac_and_hessians_constraints_if_scipy(
         "type": "ineq",
         "fun": lambda x: -x[0]**2 - x[1]**2 + 2,
         "jac": lambda x: np.array([-2 * x[0], -2 * x[1]]),
-        "hess": lambda x, v: -2 * np.eye(2) * v[0]
+        "hess": as_coo_if(sparse_hess, lambda x, v: -2 * np.eye(2) * v[0])
     }
     bounds = [(-1.5, 1.5), (-1.5, 1.5)]
-    res = cyipopt.minimize_ipopt(rosen, x0, jac=rosen_der, hess=rosen_hess,
+    res = cyipopt.minimize_ipopt(rosen, x0, jac=rosen_der,
+                                 hess=as_coo_if(sparse_hess, rosen_hess),
                                  constraints=constr)
     assert isinstance(res, dict)
     assert np.isclose(res.get("fun"), 0.0)
@@ -186,7 +222,7 @@ def test_minimize_ipopt_jac_and_hessians_constraints_if_scipy(
 
 @pytest.mark.skipif("scipy" not in sys.modules,
                     reason="Test only valid if Scipy available.")
-def test_minimize_ipopt_jac_hessians_constraints_with_arg_kwargs():
+def test_minimize_ipopt_jac_hessians_constraints_with_arg_kwargs(sparse_hess):
     """Makes sure that args and kwargs can be passed to all user defined
     functions in minimize_ipopt."""
     from scipy.optimize import rosen, rosen_der, rosen_hess
@@ -196,17 +232,18 @@ def test_minimize_ipopt_jac_hessians_constraints_with_arg_kwargs():
     rosen_hess2 = lambda x, a, b=None: rosen_hess(x)*a*b
 
     x0 = [0.0, 0.0]
+    constr_hess = lambda x, v, a, b=None: -2 * np.eye(2) * v[0]*a*b
     constr = {
         "type": "ineq",
         "fun": lambda x, a, b=None: -x[0]**2 - x[1]**2 + 2*a*b,
         "jac": lambda x, a, b=None: np.array([-2 * x[0], -2 * x[1]])*a*b,
-        "hess": lambda x, v, a, b=None: -2 * np.eye(2) * v[0]*a*b,
+        "hess": as_coo_if(sparse_hess, constr_hess),
         "args": (1.0, ),
         "kwargs": {'b': 1.0},
     }
     res = cyipopt.minimize_ipopt(rosen2, x0,
                                  jac=rosen_der2,
-                                 hess=rosen_hess2,
+                                 hess=as_coo_if(sparse_hess, rosen_hess2),
                                  args=constr['args'],
                                  kwargs=constr['kwargs'],
                                  constraints=constr)
@@ -489,7 +526,7 @@ def test_minimize_ipopt_sparse_and_dense_jac_if_scipy():
 
 @pytest.mark.skipif("scipy" not in sys.modules,
                     reason="Test only valid if Scipy available.")
-def test_minimize_ipopt_hs071():
+def test_minimize_ipopt_hs071(sparse_hess):
     """ `minimize_ipopt` works with objective gradient and Hessian and
          constraint jacobians and Hessians.
 
@@ -538,20 +575,21 @@ def test_minimize_ipopt_hs071():
         "type": "eq",
         "fun": con_eq_and_jac,
         "jac": True,
-        "hess": con_eq_hess
+        "hess": as_coo_if(sparse_hess, con_eq_hess)
     }
     con2 = {
         "type": "ineq",
         "fun": con_ineq_and_jac,
         "jac": True,
-        "hess": con_ineq_hess
+        "hess": as_coo_if(sparse_hess, con_ineq_hess)
     }
     constrs = (con1, con2)
 
     x0 = np.array([1.0, 5.0, 5.0, 1.0])
     bnds = [(1, 5) for _ in range(x0.size)]
 
-    res = cyipopt.minimize_ipopt(obj_and_grad, jac=True, hess=obj_hess, x0=x0,
+    res = cyipopt.minimize_ipopt(obj_and_grad, jac=True, x0=x0,
+                                 hess=as_coo_if(sparse_hess, obj_hess),
                                  bounds=bnds, constraints=constrs)
     assert isinstance(res, dict)
     assert np.isclose(res.get("fun"), 17.01401727277449)
@@ -613,7 +651,7 @@ def test_gh115_eps_option():
             f.x = x
         elif f.dx is None:
             f.dx = x - f.x
-        return x ** 2
+        return x[0] ** 2
 
     f.x, f.dx = None, None
     cyipopt.minimize_ipopt(f, x0=0)
@@ -623,3 +661,79 @@ def test_gh115_eps_option():
     eps = 1e-9
     cyipopt.minimize_ipopt(f, x0=0, options={'eps': eps})
     np.testing.assert_equal(f.dx, eps)
+
+
+def as_coo(f):
+    """Decorator that converts a function's output to `coo_array`."""
+    try:
+        from scipy.sparse import coo_array
+    except ImportError:
+        from scipy.sparse import coo_matrix as coo_array
+
+    @functools.wraps(f)
+    def wrapper(*args, **kwargs):
+        dense = f(*args, **kwargs)
+        i, j = np.indices(dense.shape)
+        triplet = dense.flatten(), (i.flatten(), j.flatten())
+        return coo_array(triplet)
+    return wrapper
+
+def as_coo_if(cond, f):
+    """If condition is true, make `f` return a `coo_array`"""
+    return as_coo(f) if cond else f
+
+
+IPOPT_HAS_ITERATE = cyipopt.IPOPT_VERSION >= (3, 14, 0)
+
+
+@pytest.mark.skipif("scipy" not in sys.modules,
+                    reason="Test only valid if Scipy available.")
+@pytest.mark.skipif(not IPOPT_HAS_ITERATE,
+                    reason="callback requires Ipopt >= 3.14.")
+def test_minimize_ipopt_callback_called_each_iteration():
+    """`callback(xk)` is called once per Ipopt iteration with the iterate."""
+    from scipy.optimize import rosen, rosen_der
+    xks = []
+    res = cyipopt.minimize_ipopt(rosen, [0.0, 0.0], jac=rosen_der,
+                                 callback=lambda xk: xks.append(xk.copy()))
+    assert res.success
+    assert len(xks) == res.nit
+    assert all(xk.shape == (2,) for xk in xks)
+    np.testing.assert_allclose(xks[-1], res.x, rtol=1e-6)
+
+
+@pytest.mark.skipif("scipy" not in sys.modules,
+                    reason="Test only valid if Scipy available.")
+@pytest.mark.skipif(not IPOPT_HAS_ITERATE,
+                    reason="callback requires Ipopt >= 3.14.")
+def test_minimize_ipopt_callback_with_bounds_and_constraints():
+    from scipy.optimize import rosen, rosen_der
+    constr = {"type": "ineq", "fun": lambda x: 2 - x[0]**2 - x[1]**2,
+              "jac": lambda x: np.array([-2 * x[0], -2 * x[1]])}
+    xks = []
+    res = cyipopt.minimize_ipopt(rosen, [0.0, 0.0], jac=rosen_der,
+                                 bounds=[(-1.5, 1.5)] * 2,
+                                 constraints=constr,
+                                 callback=xks.append)
+    assert res.success
+    assert len(xks) == res.nit > 0
+    np.testing.assert_allclose(res.x, [1.0, 1.0], rtol=1e-5)
+
+
+@pytest.mark.skipif("scipy" not in sys.modules,
+                    reason="Test only valid if Scipy available.")
+def test_minimize_ipopt_no_callback_counts():
+    """Without a callback the evaluation/iteration counts are still set."""
+    from scipy.optimize import rosen, rosen_der
+    res = cyipopt.minimize_ipopt(rosen, [0.0, 0.0], jac=rosen_der)
+    assert res.nit > 0 and res.nfev > 0 and res.njev > 0
+
+
+@pytest.mark.skipif("scipy" not in sys.modules,
+                    reason="Test only valid if Scipy available.")
+@pytest.mark.skipif(IPOPT_HAS_ITERATE,
+                    reason="Only applies to Ipopt < 3.14.")
+def test_minimize_ipopt_callback_old_ipopt_raises():
+    from scipy.optimize import rosen
+    with pytest.raises(NotImplementedError, match="requires Ipopt >= 3.14"):
+        cyipopt.minimize_ipopt(rosen, [0.0, 0.0], callback=lambda xk: None)
