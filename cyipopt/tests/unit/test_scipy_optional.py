@@ -691,12 +691,13 @@ IPOPT_HAS_ITERATE = cyipopt.IPOPT_VERSION >= (3, 14, 0)
 @pytest.mark.skipif(not IPOPT_HAS_ITERATE,
                     reason="callback requires Ipopt >= 3.14.")
 def test_minimize_ipopt_callback_called_each_iteration():
-    """`callback(xk)` is called once per Ipopt iteration with the iterate."""
+    """`callback(xk)` is called once after each Ipopt iteration with the iterate."""
     from scipy.optimize import rosen, rosen_der
     xks = []
     res = cyipopt.minimize_ipopt(rosen, [0.0, 0.0], jac=rosen_der,
                                  callback=lambda xk: xks.append(xk.copy()))
     assert res.success
+    # Like SciPy, not called at the starting point, only after iterations.
     assert len(xks) == res.nit
     assert all(xk.shape == (2,) for xk in xks)
     np.testing.assert_allclose(xks[-1], res.x, rtol=1e-6)

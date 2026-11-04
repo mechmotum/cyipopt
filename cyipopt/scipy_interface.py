@@ -351,7 +351,9 @@ class IpoptProblem(cyipopt.Problem):
                      d_norm, regularization_size, alpha_du, alpha_pr,
                      ls_trials):
         self.problem_wrapper.nit = iter_count
-        if self.callback is not None:
+        # Ipopt also calls this at iteration 0 (the starting point); like
+        # SciPy, only call the user's callback after completed iterations.
+        if self.callback is not None and iter_count > 0:
             self.callback(self.get_current_iterate()["x"])
 
 
