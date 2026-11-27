@@ -695,7 +695,7 @@ def test_minimize_ipopt_callback_called_each_iteration():
     from scipy.optimize import rosen, rosen_der
     xks = []
     res = cyipopt.minimize_ipopt(rosen, [0.0, 0.0], jac=rosen_der,
-                                 callback=lambda xk: xks.append(xk.copy()))
+                                 callback=xks.append)
     assert res.success
     # Like SciPy, not called at the starting point, only after iterations.
     assert len(xks) == res.nit
@@ -719,6 +719,28 @@ def test_minimize_ipopt_callback_with_bounds_and_constraints():
     assert res.success
     assert len(xks) == res.nit > 0
     np.testing.assert_allclose(res.x, [1.0, 1.0], rtol=1e-5)
+
+
+@pytest.mark.skipif("scipy" not in sys.modules,
+                    reason="Test only valid if Scipy available.")
+@pytest.mark.skipif(not IPOPT_HAS_ITERATE,
+                    reason="callback requires Ipopt >= 3.14.")
+def test_minimize_ipopt_callback_intermediate_result():
+    """A callback whose only parameter is named `intermediate_result` is
+    called with an `OptimizeResult`, as in SciPy."""
+    from scipy.optimize import OptimizeResult, rosen, rosen_der
+    results = []
+
+    def callback(intermediate_result):
+        results.append(intermediate_result)
+
+    res = cyipopt.minimize_ipopt(rosen, [0.0, 0.0], jac=rosen_der,
+                                 callback=callback)
+    assert res.success
+    assert len(results) == res.nit
+    assert all(isinstance(r, OptimizeResult) for r in results)
+    np.testing.assert_allclose(results[-1].x, res.x, rtol=1e-6)
+    np.testing.assert_allclose(results[-1].fun, rosen(results[-1].x))
 
 
 @pytest.mark.skipif("scipy" not in sys.modules,

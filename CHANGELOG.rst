@@ -56,8 +56,10 @@ Added
 +++++
 
 - Added support for the ``callback`` argument of ``minimize_ipopt`` with the
-  default Ipopt method (requires Ipopt >= 3.14). The scipy interface now uses a
-  new ``IpoptProblem`` class that wraps ``IpoptProblemWrapper``.
+  default Ipopt method (requires Ipopt >= 3.14). As in SciPy, callbacks with a
+  single ``intermediate_result`` parameter receive an ``OptimizeResult``;
+  others receive ``xk``. The scipy interface now uses a new private
+  ``_IpoptProblem`` class that wraps ``IpoptProblemWrapper``.
 
 [1.7.0] - 2026-04-20
 ~~~~~~~~~~~~~~~~~~~~
