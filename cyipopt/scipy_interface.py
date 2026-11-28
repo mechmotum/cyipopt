@@ -9,6 +9,7 @@ Copyright (C) 2017-2026 cyipopt developers
 License: EPL 2.0
 """
 
+import inspect
 import sys
 
 import numpy as np
@@ -280,8 +281,101 @@ class IpoptProblemWrapper():
     def intermediate(self, alg_mod, iter_count, obj_value, inf_pr, inf_du, mu,
                      d_norm, regularization_size, alpha_du, alpha_pr,
                      ls_trials):
-
         self.nit = iter_count
+
+
+def _takes_intermediate_result(callback):
+    """True if ``callback`` has the SciPy ``callback(intermediate_result)``
+    signature, i.e. a single parameter named ``intermediate_result``."""
+    params = inspect.signature(callback).parameters
+    return set(params) == {"intermediate_result"}
+
+
+class _IpoptProblem(cyipopt.Problem):
+    """Class mapping a SciPy minimize definition to a cyipopt problem, with
+    support for a per-iteration ``callback``.
+
+    This is a :py:class:`cyipopt.Problem` that owns an
+    :py:class:`IpoptProblemWrapper` as its ``problem_obj``. The wrapper is left
+    unchanged to keep backwards compatibility, while this class overrides the
+    ``intermediate`` callback to call the user's ``callback(xk)``.
+
+    Parameters
+    ==========
+    fun : callable
+        The objective function to be minimized: ``fun(x, *args, **kwargs) ->
+        float``.
+    n : int
+        Number of primal variables.
+    m : int
+        Number of constraints.
+    lb, ub : array_like
+        Lower and upper bounds on the variables.
+    cl, cu : array_like
+        Lower and upper bounds on the constraints.
+    callback : callable, optional
+        Called after each iteration. Follows the SciPy convention: if the
+        callable's only parameter is named ``intermediate_result``, it is
+        called as ``callback(intermediate_result)`` with an
+        :py:class:`scipy.optimize.OptimizeResult`; otherwise it is called as
+        ``callback(xk)`` with the current parameter vector. Requires
+        Ipopt >= 3.14.
+    **kwargs
+        All other arguments (``args``, ``kwargs``, ``jac``, ``hess``,
+        ``hessp``, ``constraints``, ``eps``, ``con_dims``, ``sparse_jacs``,
+        ``jac_nnz_row``, ``jac_nnz_col``, ``hess_tril``, ``hess_nnz_row``,
+        ``hess_nnz_col``) are passed to :py:class:`IpoptProblemWrapper`; see
+        its documentation.
+    """
+
+    def __init__(self, fun, n, m, lb, ub, cl, cu, callback=None, **kwargs):
+        if callback is not None:
+            if not callable(callback):
+                raise ValueError('`callback` must be callable.')
+            if cyipopt.IPOPT_VERSION < (3, 14, 0):
+                raise NotImplementedError(
+                    '`callback` requires Ipopt >= 3.14.0; CyIpopt is compiled '
+                    'with Ipopt %d.%d.%d.' % cyipopt.IPOPT_VERSION)
+        self.callback = callback
+        self._pass_result = (callback is not None
+                             and _takes_intermediate_result(callback))
+
+        problem_wrapper = IpoptProblemWrapper(fun, **kwargs)
+        # Route Ipopt's intermediate callback through this object. This must
+        # happen before Problem.__init__, which looks up ``intermediate``.
+        problem_wrapper.intermediate = self.intermediate
+        self.problem_wrapper = problem_wrapper
+
+        super().__init__(n=n, m=m, problem_obj=problem_wrapper,
+                         lb=lb, ub=ub, cl=cl, cu=cu)
+
+    @property
+    def nfev(self):
+        return self.problem_wrapper.nfev
+
+    @property
+    def njev(self):
+        return self.problem_wrapper.njev
+
+    @property
+    def nit(self):
+        return self.problem_wrapper.nit
+
+    def intermediate(self, alg_mod, iter_count, obj_value, inf_pr, inf_du, mu,
+                     d_norm, regularization_size, alpha_du, alpha_pr,
+                     ls_trials):
+        self.problem_wrapper.nit = iter_count
+        # Ipopt also calls this at iteration 0 (the starting point); like
+        # SciPy, only call the user's callback after completed iterations.
+        if self.callback is not None and iter_count > 0:
+            # ``get_current_iterate`` returns a freshly allocated array each
+            # call, so the user's callback can safely keep a reference to it.
+            x = self.get_current_iterate()["x"]
+            if self._pass_result:
+                self.callback(intermediate_result=OptimizeResult(
+                    x=x, fun=obj_value))
+            else:
+                self.callback(x)
 
 
 def get_bounds(bounds):
@@ -468,7 +562,7 @@ def minimize_ipopt(fun,
       used to solve the problem.
     - Support for parameter `kwargs`: additional keyword arguments to be
       passed to the objective function, constraints, and their derivatives.
-    - Lack of support for `callback` and `hessp` with the default `method`.
+    - Lack of support for `hessp` with the default `method`.
 
     This function can be used to solve general nonlinear programming problems
     of the form:
@@ -556,9 +650,12 @@ def minimize_ipopt(fun,
         For other values of `method`, `options` is passed to the SciPy solver.
         See [2]_ for details.
     callback : callable, optional
-        This argument is ignored by the default `method` (Ipopt).
-        If `method` is one of the SciPy methods, this is a callable that is
-        called once per iteration. See [2]_ for details.
+        Called after each iteration (requires Ipopt >= 3.14). As in SciPy, if
+        the callable's only parameter is named ``intermediate_result`` it is
+        called as ``callback(intermediate_result)`` with an
+        :py:class:`scipy.optimize.OptimizeResult` containing the current
+        ``x`` and ``fun``; otherwise it is called as ``callback(xk)`` with the
+        current parameter vector. See [2]_ for details.
 
     References
     ----------
@@ -644,30 +741,28 @@ def minimize_ipopt(fun,
     if options is None:
         options = {}
     eps = options.pop('eps', 1e-8)
-
-    problem = IpoptProblemWrapper(fun,
-                                  args=args,
-                                  kwargs=kwargs,
-                                  jac=jac,
-                                  hess=hess,
-                                  hessp=hessp,
-                                  constraints=constraints,
-                                  eps=eps,
-                                  con_dims=con_dims,
-                                  sparse_jacs=sparse_jacs,
-                                  jac_nnz_row=jac_nnz_row,
-                                  jac_nnz_col=jac_nnz_col,
-                                  hess_tril=hess_tril,
-                                  hess_nnz_row=hess_nnz_row,
-                                  hess_nnz_col=hess_nnz_col)
-
-    nlp = cyipopt.Problem(n=len(x0),
-                          m=len(cl),
-                          problem_obj=problem,
-                          lb=lb,
-                          ub=ub,
-                          cl=cl,
-                          cu=cu)
+    nlp = _IpoptProblem(fun,
+                        n=len(x0),
+                        m=len(cl),
+                        lb=lb,
+                        ub=ub,
+                        cl=cl,
+                        cu=cu,
+                        callback=callback,
+                        args=args,
+                        kwargs=kwargs,
+                        jac=jac,
+                        hess=hess,
+                        hessp=hessp,
+                        constraints=constraints,
+                        eps=eps,
+                        con_dims=con_dims,
+                        sparse_jacs=sparse_jacs,
+                        jac_nnz_row=jac_nnz_row,
+                        jac_nnz_col=jac_nnz_col,
+                        hess_tril=hess_tril,
+                        hess_nnz_row=hess_nnz_row,
+                        hess_nnz_col=hess_nnz_col)
 
     # python3 compatibility
     convert_to_bytes(options)
@@ -699,9 +794,9 @@ def minimize_ipopt(fun,
                           message=info['status_msg'],
                           fun=info['obj_val'],
                           info=info,
-                          nfev=problem.nfev,
-                          njev=problem.njev,
-                          nit=problem.nit)
+                          nfev=nlp.nfev,
+                          njev=nlp.njev,
+                          nit=nlp.nit)
 
 
 def _minimize_ipopt_iv(fun, x0, args, kwargs, method, jac, hess, hessp,
@@ -751,9 +846,6 @@ def _minimize_ipopt_iv(fun, x0, args, kwargs, method, jac, hess, hessp,
 
     constraints = optimize._minimize.standardize_constraints(constraints, x0,
                                                              'old')
-
-    if method is None and callback is not None:
-        raise NotImplementedError('`callback` is not yet supported by Ipopt.`')
 
     if tol is not None:
         tol = np.asarray(tol)[()]

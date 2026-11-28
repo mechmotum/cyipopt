@@ -131,8 +131,8 @@ def test_minimize_ipopt_input_validation():
     with pytest.raises(ValueError, match=message):
         cyipopt.minimize_ipopt(f, x0, bounds=[['low', 'high']])
 
-    message = "`callback` is not yet supported by Ipopt."
-    with pytest.raises(NotImplementedError, match=message):
+    message = "`callback` must be callable."
+    with pytest.raises(ValueError, match=message):
         cyipopt.minimize_ipopt(f, x0, callback='a duck')
 
     message = "`tol` must be a positive scalar."
@@ -681,3 +681,82 @@ def as_coo(f):
 def as_coo_if(cond, f):
     """If condition is true, make `f` return a `coo_array`"""
     return as_coo(f) if cond else f
+
+
+IPOPT_HAS_ITERATE = cyipopt.IPOPT_VERSION >= (3, 14, 0)
+
+
+@pytest.mark.skipif("scipy" not in sys.modules,
+                    reason="Test only valid if Scipy available.")
+@pytest.mark.skipif(not IPOPT_HAS_ITERATE,
+                    reason="callback requires Ipopt >= 3.14.")
+def test_minimize_ipopt_callback_called_each_iteration():
+    """`callback(xk)` is called once after each Ipopt iteration with the iterate."""
+    from scipy.optimize import rosen, rosen_der
+    xks = []
+    res = cyipopt.minimize_ipopt(rosen, [0.0, 0.0], jac=rosen_der,
+                                 callback=xks.append)
+    assert res.success
+    # Like SciPy, not called at the starting point, only after iterations.
+    assert len(xks) == res.nit
+    assert all(xk.shape == (2,) for xk in xks)
+    np.testing.assert_allclose(xks[-1], res.x, rtol=1e-6)
+
+
+@pytest.mark.skipif("scipy" not in sys.modules,
+                    reason="Test only valid if Scipy available.")
+@pytest.mark.skipif(not IPOPT_HAS_ITERATE,
+                    reason="callback requires Ipopt >= 3.14.")
+def test_minimize_ipopt_callback_with_bounds_and_constraints():
+    from scipy.optimize import rosen, rosen_der
+    constr = {"type": "ineq", "fun": lambda x: 2 - x[0]**2 - x[1]**2,
+              "jac": lambda x: np.array([-2 * x[0], -2 * x[1]])}
+    xks = []
+    res = cyipopt.minimize_ipopt(rosen, [0.0, 0.0], jac=rosen_der,
+                                 bounds=[(-1.5, 1.5)] * 2,
+                                 constraints=constr,
+                                 callback=xks.append)
+    assert res.success
+    assert len(xks) == res.nit > 0
+    np.testing.assert_allclose(res.x, [1.0, 1.0], rtol=1e-5)
+
+
+@pytest.mark.skipif("scipy" not in sys.modules,
+                    reason="Test only valid if Scipy available.")
+@pytest.mark.skipif(not IPOPT_HAS_ITERATE,
+                    reason="callback requires Ipopt >= 3.14.")
+def test_minimize_ipopt_callback_intermediate_result():
+    """A callback whose only parameter is named `intermediate_result` is
+    called with an `OptimizeResult`, as in SciPy."""
+    from scipy.optimize import OptimizeResult, rosen, rosen_der
+    results = []
+
+    def callback(intermediate_result):
+        results.append(intermediate_result)
+
+    res = cyipopt.minimize_ipopt(rosen, [0.0, 0.0], jac=rosen_der,
+                                 callback=callback)
+    assert res.success
+    assert len(results) == res.nit
+    assert all(isinstance(r, OptimizeResult) for r in results)
+    np.testing.assert_allclose(results[-1].x, res.x, rtol=1e-6)
+    np.testing.assert_allclose(results[-1].fun, rosen(results[-1].x))
+
+
+@pytest.mark.skipif("scipy" not in sys.modules,
+                    reason="Test only valid if Scipy available.")
+def test_minimize_ipopt_no_callback_counts():
+    """Without a callback the evaluation/iteration counts are still set."""
+    from scipy.optimize import rosen, rosen_der
+    res = cyipopt.minimize_ipopt(rosen, [0.0, 0.0], jac=rosen_der)
+    assert res.nit > 0 and res.nfev > 0 and res.njev > 0
+
+
+@pytest.mark.skipif("scipy" not in sys.modules,
+                    reason="Test only valid if Scipy available.")
+@pytest.mark.skipif(IPOPT_HAS_ITERATE,
+                    reason="Only applies to Ipopt < 3.14.")
+def test_minimize_ipopt_callback_old_ipopt_raises():
+    from scipy.optimize import rosen
+    with pytest.raises(NotImplementedError, match="requires Ipopt >= 3.14"):
+        cyipopt.minimize_ipopt(rosen, [0.0, 0.0], callback=lambda xk: None)
