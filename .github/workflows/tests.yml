@@ -42,7 +42,7 @@ jobs:
       - if: matrix.os == 'macos-15-intel' && maxtrix.ipopt-version == '3.13'
         name: Downgrade libcxx
         # downgrade libcxx to ensure old symbols are available, see https://github.com/mechmotum/cyipopt/pull/291
-        run: conda install -q -y libcxx=23.1.5
+        run: conda install -q -y libcxx=23.1.5=h19cb2f5_0
       - name: Test pkg-config
         run: pkg-config --libs --cflags ipopt
       - name: Install cyipopt
