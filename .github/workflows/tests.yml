@@ -39,6 +39,10 @@ jobs:
         # installed.
         run: |
           conda install -q -y "ipopt=${{ matrix.ipopt-version }}" "numpy>=1.26.4" "pkg-config>=0.29.2" "setuptools>=68.1.2" "cython>=0.29.37" "pytest>=7.4.4" "libblas=*=*_netlib"
+      - if: matrix.os == 'macos-15-intel' && maxtrix.ipopt-version == '3.13'
+        name: Downgrade libcxx
+        # downgrade libcxx to ensure old symbols are available, see https://github.com/mechmotum/cyipopt/pull/291
+        run: conda install -q -y libcxx=23.1.5
       - name: Test pkg-config
         run: pkg-config --libs --cflags ipopt
       - name: Install cyipopt
