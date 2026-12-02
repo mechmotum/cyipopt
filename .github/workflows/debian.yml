@@ -29,12 +29,13 @@ jobs:
           miniforge-version: latest
           python-version: "3.14"
       - name: Install basic dependencies
+        # NOTE: pkg-config has to be installed with apt not conda to pick up
+        # the apt Ipopt.
         run: |
           sudo apt install -y pkg-config coinor-ipopt coinor-libipopt-dev
           conda install -q -y "cython>=0.29.37" "numpy>=1.26.4" "pytest>=7.4.4" "setuptools>=68.1.2"
       - name: Test pkg-config
         run: |
-          find /usr/ -name "*ipopt*"
           pkg-config --libs --cflags ipopt
       - name: Install cyipopt
         run: |
