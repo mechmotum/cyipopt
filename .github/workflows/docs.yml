@@ -14,22 +14,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.14']
+        python-version: ['3.15']
         ipopt-version: ['3.14']
     defaults:
       run:
         shell: bash -l {0}
     steps:
       - name: Checkout CyIpopt
-        uses: actions/checkout@v4
-      - uses: conda-incubator/setup-miniconda@v3
+        uses: actions/checkout@v7
+      - uses: conda-incubator/setup-miniconda@v4
         with:
-          auto-update-conda: true
           activate-environment: test-environment
-          python-version: ${{ matrix.python-version }}
+          auto-update-conda: true
           channels: conda-forge
           conda-remove-defaults: "true"
           miniforge-version: latest
+          python-version: ${{ matrix.python-version }}
       - name: Install basic dependencies
         run: conda install -y -v lapack "libblas=*=*netlib" "cython>=0.29.37" "ipopt=${{ matrix.ipopt-version }}" numpy>=1.26.4 pkg-config>=0.29.2 setuptools>=68.1.2 numpydoc>=1.6.0 sphinx>=7.2.6
       - name: Install CyIpopt
