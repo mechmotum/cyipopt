@@ -17,22 +17,22 @@ jobs:
         # TODO : Move to macos-latest which is an arm image, but then the old
         # ipopts will not be available, see: https://github.com/actions/runner-images?tab=readme-ov-file#available-images
         os: [ubuntu-latest, macos-15-intel, windows-latest]
-        python-version: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
+        python-version: ['3.11', '3.12', '3.13', '3.14', '3.15']
         ipopt-version: ['3.13', '3.14']
     defaults:
       run:
         shell: bash -l {0}
     steps:
       - name: Checkout CyIpopt
-        uses: actions/checkout@v4
-      - uses: conda-incubator/setup-miniconda@v3
+        uses: actions/checkout@v7
+      - uses: conda-incubator/setup-miniconda@v4
         with:
-          auto-update-conda: true
           activate-environment: test-environment
-          python-version: ${{ matrix.python-version }}
+          auto-update-conda: true
           channels: conda-forge
           conda-remove-defaults: "true"
           miniforge-version: latest
+          python-version: ${{ matrix.python-version }}
       - name: Install basic dependencies
         # NOTE : I had to return to installing the netlib packages, otherwise
         # the lapack.pc file was not present with all versions of ipopt
