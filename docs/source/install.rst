@@ -8,7 +8,7 @@ Using conda
 -----------
 
 Conda_ is a cross platform package manager and provides the easiest mechanism
-to install cyipopt on Linux, Mac, and Windows. Once conda is installed, install
+to install cyipopt on Linux, Mac, and Windows. Once Conda is installed, install
 cyipopt from the Conda Forge channel with::
 
    $ conda install -c conda-forge cyipopt
@@ -114,6 +114,22 @@ Finally, execute::
 the above commands. ``--no-build-isolation`` will build in the current
 directory using the above installed build dependencies. This is required for
 the Ipopt binaries if option 1 is used.
+
+On Ubuntu 26.04 Using APT Dependencies
+--------------------------------------
+
+As of Ubuntu 26.04, Ipopt 3.14 is now packaged. Install all dependencies with::
+
+   $ apt install build-essential pkg-config python3-pip python3-dev cython3 python3-numpy coinor-ipopt coinor-libipopt-dev
+
+You can then install cyipopt from the PyPi release with::
+
+  $ python3 -m pip install cyipopt
+
+Or you use a local copy with::
+
+  $ cd /cyipopt/source/directory/
+  $ python3 -m pip install .
 
 On Ubuntu 22.04 Using APT Dependencies
 --------------------------------------
