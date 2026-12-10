@@ -55,11 +55,20 @@ Version History
 Added
 +++++
 
+- Added support for Python 3.15. `#322`_
 - Added support for the ``callback`` argument of ``minimize_ipopt`` with the
   default Ipopt method (requires Ipopt >= 3.14). As in SciPy, callbacks with a
   single ``intermediate_result`` parameter receive an ``OptimizeResult``;
   others receive ``xk``. The scipy interface now uses a new private
-  ``_IpoptProblem`` class that wraps ``IpoptProblemWrapper``.
+  ``_IpoptProblem`` class that wraps ``IpoptProblemWrapper``. `291`_
+
+Removed
++++++++
+
+- Removed support for Python 3.9 and 3.10. `#322`_
+
+.. _#291: https://github.com/mechmotum/cyipopt/issues/291
+.. _#322: https://github.com/mechmotum/cyipopt/issues/322
 
 [1.7.0] - 2026-04-20
 ~~~~~~~~~~~~~~~~~~~~
